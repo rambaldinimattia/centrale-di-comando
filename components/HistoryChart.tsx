@@ -69,16 +69,24 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
   // Misura prima del paint, così la prima animazione parte già alla
   // larghezza vera (altrimenti la linea si "disegnerebbe" sulla geometria
   // iniziale). Poi segue i ridimensionamenti senza rianimare.
+  // Dipende da `vuoto`: con un cliente senza storico il contenitore sparisce
+  // e, tornando a uno con storico, ne nasce uno nuovo da osservare. Senza
+  // questa dipendenza si continuava a misurare quello vecchio (staccato,
+  // largo 0) e il grafico restava bloccato a 300 e ingrandito.
+  const vuoto = !dati || dati.length === 0;
   useLayoutEffectIso(() => {
     const el = area.current;
     if (!el) return;
-    const misura = () => setW(Math.max(300, Math.round(el.clientWidth)));
+    const misura = () => {
+      const w = Math.round(el.clientWidth);
+      if (w > 0) setW(Math.max(300, w)); // 0 = nascosto o staccato: ignora
+    };
     misura();
     setMisurato(true);
     const ro = new ResizeObserver(misura);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [vuoto]);
 
   // Se il cliente ha il monitoraggio CRM, la barra mostra i lead REALI del CRM;
   // altrimenti i lead tracciati da Meta (unico dato disponibile).
@@ -112,7 +120,7 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
     { scope: radice, dependencies: [chiave, misurato], revertOnUpdate: true }
   );
 
-  if (!dati || dati.length === 0) {
+  if (vuoto) {
     return (
       <p className="text-sm text-taupe italic">Storico non ancora disponibile per questo cliente.</p>
     );
