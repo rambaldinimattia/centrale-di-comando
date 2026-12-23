@@ -18,6 +18,7 @@ export type CheckTipo =
   | "pixel_capi" // salute tracciamento: volume eventi Pixel/CAPI + match quality
   | "erogazione" // delivery: spesa troppo sotto il budget atteso (inserzione ferma)
   | "acquisti" // e-commerce: acquisti dal Pixel (serie giornaliera in serie_crm)
+  | "sito" // landing raggiungibile e veloce (pagine da config url_sito o dalle inserzioni)
   // CRM (GoHighLevel)
   | "ghl_lead"
   | "ghl_contatti"
@@ -25,6 +26,9 @@ export type CheckTipo =
   | "ghl_opportunita"
   | "ghl_appuntamenti"
   | "ghl_completezza" // lead dal form con campi obbligatori vuoti (mappatura rotta)
+  | "ghl_lead_fermi" // lead arrivati da 1-7 giorni e mai spostati dalla prima fase pipeline
+  // Calcolati dalla Centrale (non scritti nel log)
+  | "integrazione_crm" // Meta registra lead ma nel CRM non arrivano: integrazione rotta
   // n8n
   | "n8n_errori"; // esecuzioni fallite dei workflow del cliente
 

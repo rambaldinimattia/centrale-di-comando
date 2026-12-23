@@ -1,5 +1,6 @@
 // Codice del nodo Code del workflow n8n `sentinella-ghl` che calcola i lead CRM
-// (check ghl_lead) e la completezza dei dati dei lead (check ghl_completezza).
+// (check ghl_lead), la completezza dei dati dei lead (check ghl_completezza) e
+// i lead mai lavorati, fermi nella prima fase della pipeline (check ghl_lead_fermi).
 // Copia versionata: la fonte di verità è il nodo in n8n; tienila allineata.
 const out = [];
 const items = $input.all();
@@ -49,8 +50,71 @@ function campoPieno(c, id) {
   return v != null && String(v).trim() !== '';
 }
 
+// Config del cliente abbinata PER DISCENDENZA (pairedItem), non per posizione:
+// se un cliente va in errore nel nodo HTTP dei contatti e sparisce dal flusso,
+// gli altri restano abbinati al proprio cliente invece di scalare.
+const abbinato = (nodo, i) => {
+  try { return $(nodo).itemMatching(i)?.json; } catch (e) { return undefined; }
+};
+
+// Lead mai lavorati: opportunità create fra 7 giorni e 24 ore fa, ancora aperte
+// e ancora nella PRIMA fase della loro pipeline (nessuno le ha spostate).
+// Restituisce null se GHL non risponde: meglio nessuna riga che una falsa.
+const GHL = 'https://services.leadconnectorhq.com';
+async function leadFermi(ctx, cfg) {
+  const location = cfg.ghl_location_id;
+  const token = cfg.ghl_token;
+  if (!location || !token) return null;
+  const headers = { Authorization: `Bearer ${token}`, Version: '2021-07-28', Accept: 'application/json' };
+  const ora = Date.now();
+  const da = ora - 7 * 86400000;
+  const a = ora - 1 * 86400000;
+  let pip;
+  try {
+    pip = await ctx.helpers.httpRequest({ method: 'GET', url: `${GHL}/opportunities/pipelines`, qs: { locationId: location }, headers, json: true });
+  } catch (err) { return null; }
+  let totale = 0;
+  const fermi = [];
+  for (const p of pip.pipelines || []) {
+    const fasi = (p.stages || []).slice().sort((x, y) => (x.position ?? 0) - (y.position ?? 0));
+    if (fasi.length < 2) continue; // pipeline a una fase: non c'è un "dopo" in cui spostarli
+    const prima = fasi[0];
+    // Opportunità della pipeline, dalla più recente: ci si ferma appena si
+    // superano i 7 giorni (massimo 5 pagine da 100).
+    let pagina = 1, avanti = true, conOrdine = true;
+    while (avanti && pagina <= 5) {
+      let res;
+      try {
+        const qs = { location_id: location, pipeline_id: p.id, limit: 100, page: pagina };
+        if (conOrdine) qs.order = 'added_desc';
+        res = await ctx.helpers.httpRequest({ method: 'GET', url: `${GHL}/opportunities/search`, qs, headers, json: true });
+      } catch (err) {
+        if (conOrdine) { conOrdine = false; continue; } // GHL non accetta l'ordinamento: riprova senza
+        return null;
+      }
+      const opp = res.opportunities || [];
+      let piuVecchie = 0;
+      for (const o of opp) {
+        const t = Date.parse(o.createdAt);
+        if (!Number.isFinite(t)) continue;
+        if (t < da) { piuVecchie++; continue; }
+        if (t > a) continue; // arrivato da meno di 24 ore: c'è ancora tempo
+        totale++;
+        if (o.status === 'open' && o.pipelineStageId === prima.id) {
+          fermi.push({ t, fase: prima.name, pipeline: p.name });
+        }
+      }
+      // Ordinate dalla più recente: una pagina che finisce oltre i 7 giorni chiude
+      avanti = opp.length === 100 && !(conOrdine && piuVecchie > 0);
+      pagina++;
+    }
+  }
+  return { totale, fermi };
+}
+
 for (let i = 0; i < items.length; i++) {
-    const cfg = $('assegna-token-ghl').all()[i].json;
+  const cfg = abbinato('assegna-token-ghl', i);
+  if (!cfg) continue; // origine sconosciuta: meglio nessuna riga che una col nome sbagliato
   const risposta = items[i].json;
   // Robustezza: se il CRM di questo cliente non ha risposto (errore HTTP),
   // saltalo invece di scrivere un falso "0 lead". Gli altri proseguono.
@@ -172,6 +236,26 @@ const isLead = haTag || (haTelefono && haEmail);
       detC += ` · ${note.join(' · ')}`;
     }
     out.push({ json: { timestamp: new Date().toISOString(), agente: 'sentinella-ghl', cliente: cfg.cliente, check: 'ghl_completezza', valore: `${incompleti}/${recenti.length}`, baseline: obbligatori.join('+'), esito: eC, dettaglio: detC, alert_inviato: false } });
+  }
+
+  // CHECK lead fermi: lead arrivati da 1 a 7 giorni fa e mai spostati dalla
+  // prima fase della pipeline = nessuno li ha contattati.
+  const lf = await leadFermi(this, cfg);
+  if (lf) {
+    const n = lf.fermi.length;
+    const quota = lf.totale > 0 ? n / lf.totale : 0;
+    let eF = 'OK';
+    let detF = lf.totale === 0
+      ? 'Nessun lead in pipeline arrivato fra 1 e 7 giorni fa da controllare'
+      : `${lf.totale} lead arrivati fra 1 e 7 giorni fa, ${n === 0 ? 'tutti lavorati' : `${n} ancora nella prima fase`}`;
+    if (n >= 5 && quota >= 0.5) eF = 'CRITICO';
+    else if (n >= 2 && quota >= 0.3) eF = 'WARNING';
+    if (eF !== 'OK') {
+      const fasi = Array.from(new Set(lf.fermi.map((f) => `«${f.fase}» (${f.pipeline})`))).join(', ');
+      const vecchio = Math.floor((Date.now() - Math.min(...lf.fermi.map((f) => f.t))) / 86400000);
+      detF = `${n} lead su ${lf.totale} arrivati fra 1 e 7 giorni fa sono ancora in ${fasi}: nessuno li ha lavorati · il più vecchio aspetta da ${vecchio} giorni`;
+    }
+    out.push({ json: { timestamp: new Date().toISOString(), agente: 'sentinella-ghl', cliente: cfg.cliente, check: 'ghl_lead_fermi', valore: `${n}/${lf.totale}`, baseline: '', esito: eF, dettaglio: detF, alert_inviato: false } });
   }
 }
 

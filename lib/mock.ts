@@ -487,9 +487,32 @@ function acquistiBoutique(): RigaLog[] {
   ];
 }
 
+// Controlli tecnici: Villa Aurora con lead fermi in pipeline, sito e Pixel in
+// ordine; Studio Bianchi con l'integrazione Meta → CRM interrotta.
+function controlliTecnici(): RigaLog[] {
+  const r = (cliente: string, ora: string, check: string, valore: string, esito: "OK" | "WARNING" | "CRITICO", dettaglio: string): RigaLog => ({
+    timestamp: giornoFa(0, ora),
+    agente: "Sentinella",
+    cliente,
+    check,
+    valore,
+    baseline: "",
+    esito,
+    dettaglio,
+    alert_inviato: false,
+  });
+  return [
+    r("Villa Aurora Ricevimenti", "08:00:00", "pixel_capi", "212/260", "OK", "Ultimi 3 giorni: 260 click verso il sito, 212 visite registrate dal Pixel (82%) · Pixel «Villa Aurora»: ultimo evento 1 ora fa"),
+    r("Villa Aurora Ricevimenti", "08:00:00", "sito", "1/1", "OK", "Pagina raggiungibile (1.4s la più lenta): https://villaaurora.example/matrimoni"),
+    r("Villa Aurora Ricevimenti", "08:10:00", "ghl_lead_fermi", "4/11", "WARNING", "4 lead su 11 arrivati fra 1 e 7 giorni fa sono ancora in «Nuovo lead» (Matrimoni): nessuno li ha lavorati · il più vecchio aspetta da 5 giorni"),
+    r("Studio Dentistico Bianchi", "08:01:00", "volume_lead", "2", "OK", "Lead ultimi 7gg: 28 vs ~30 attesi (-7%)"),
+    { ...r("Studio Dentistico Bianchi", "08:10:00", "ghl_lead", "0", "CRITICO", "0 lead in 7 giorni (di solito ~21.0): verificare form/campagne"), agente: "sentinella-ghl" },
+  ];
+}
+
 export function getMockLog(): RigaLog[] {
   const storico = Object.keys(SERIE).flatMap((c) => serieToStorico(c));
-  return [...storico, ...ULTIMA_ESECUZIONE, ...ALERT_STORICI, ...acquistiBoutique()];
+  return [...storico, ...ULTIMA_ESECUZIONE, ...ALERT_STORICI, ...acquistiBoutique(), ...controlliTecnici()];
 }
 
 export function getMockConfig(): ConfigCliente[] {

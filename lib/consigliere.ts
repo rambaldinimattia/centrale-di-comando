@@ -47,6 +47,14 @@ export function consiglioPer(check: string, esito: Esito): string {
       return "Lead arrivati dal form con campi vuoti in GHL: la mappatura form → CRM è probabilmente rotta. Fai una compilazione di prova, controlla in n8n/GHL dove si perde il campo, poi completa a mano i contatti segnalati.";
     case "n8n_errori":
       return "Un'automazione n8n di questo cliente sta fallendo: apri le esecuzioni in errore del workflow indicato, leggi il nodo rosso (spesso credenziali scadute o API che cambiano) e correggi; poi recupera a mano ciò che non è stato fatto.";
+    case "integrazione_crm":
+      return "Apri GHL e guarda i contatti degli ultimi giorni. Se i lead ci sono, il problema è nel conteggio della Sentinella (segnalalo). Se non ci sono, l'integrazione modulo Meta → GHL è interrotta: ricollegala (Lead Ads / workflow n8n) e fai un lead di prova.";
+    case "ghl_lead_fermi":
+      return "Ci sono lead arrivati e mai lavorati: avvisa subito chi deve richiamarli e verifica che la notifica dei nuovi lead arrivi. Dopo 48 ore la probabilità di chiudere crolla.";
+    case "sito":
+      return critico
+        ? "La pagina delle inserzioni non funziona: aprila dal telefono. Se è davvero giù, metti in pausa le campagne che ci portano finché non torna su e avvisa chi gestisce il sito."
+        : "La pagina è lenta o risponde in modo anomalo: aprila dal telefono per verificare. Una landing lenta fa perdere una parte dei click pagati.";
     case "ghl_automazioni":
       return "Ci sono automazioni in bozza: se collegate a inserzioni attive, attivale in GoHighLevel per non perdere contatti.";
     default:

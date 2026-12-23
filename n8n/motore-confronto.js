@@ -1,4 +1,6 @@
 // Codice del nodo Code `motore-confronto` (workflow n8n `agente-sentinella-core`).
+// Check scritti: volume_lead, zero_lead_spesa, acquisti, spesa_giorno, cpl,
+// campagne_issues, stanchezza, token, stato_account, erogazione, pixel_capi, sito.
 // Copia versionata: la fonte di verità è il nodo in n8n; tienila allineata.
 const out = [];
 const items = $input.all();
@@ -249,6 +251,129 @@ for (let i = 0; i < items.length; i++) {
       let det9 = `Erogazione ieri al ${pct}% del previsto: ${ieri.spend.toFixed(0)}€ su ${previsto.toFixed(0)}€ (${fonte})`;
       if (e9 !== 'OK') det9 += ' · inserzioni ferme, in revisione o con budget esaurito';
       righe.push({ check: 'erogazione', valore: pct + '%', baseline: previsto.toFixed(0), esito: e9, dettaglio: det9 });
+    }
+  } catch (err) {}
+
+  // CHECK 10: tracciamento (Pixel) — i click verso il sito diventano visite
+  // registrate dal Pixel? Click in uscita ma zero "visualizzazioni pagina di
+  // destinazione" = pixel tolto dalla pagina o sito che non carica. In più, se
+  // il Pixel è leggibile, da quante ore non riceve eventi. Solo per chi manda
+  // traffico al sito: i clienti con soli moduli Meta (instant form) non hanno
+  // click in uscita e non ricevono questa riga.
+  try {
+    const ins = await this.helpers.httpRequest({
+      method: 'GET',
+      url: `https://graph.facebook.com/v21.0/${cfg.ad_account_id}/insights`,
+      qs: { fields: 'spend,outbound_clicks,actions', date_preset: 'last_3d', access_token: cfg.meta_token },
+      json: true,
+    });
+    const r0 = (ins.data || [])[0] || {};
+    const uscita = primoTipo(r0.outbound_clicks, ['outbound_click']);
+    const visite = primoTipo(r0.actions, ['landing_page_view', 'omni_landing_page_view']);
+    let pixel = null; // il pixel dell'account che ha ricevuto eventi più di recente
+    try {
+      const px = await this.helpers.httpRequest({
+        method: 'GET',
+        url: `https://graph.facebook.com/v21.0/${cfg.ad_account_id}/adspixels`,
+        qs: { fields: 'id,name,last_fired_time', access_token: cfg.meta_token },
+        json: true,
+      });
+      for (const p of px.data || []) {
+        const t = Date.parse(String(p.last_fired_time || '').replace(/\+0000$/, 'Z'));
+        if (Number.isFinite(t) && (!pixel || t > pixel.t)) pixel = { nome: p.name || p.id, t };
+      }
+    } catch (err) {} // pixel non condiviso con l'utente di sistema: si usa solo il confronto click/visite
+    if (uscita >= 10 || pixel) {
+      const oreMuto = pixel ? Math.floor((Date.now() - pixel.t) / 3600000) : null;
+      const quota = uscita > 0 ? visite / uscita : null;
+      let e10 = 'OK';
+      let det10 = uscita > 0
+        ? `Ultimi 3 giorni: ${uscita} click verso il sito, ${visite} visite registrate dal Pixel (${Math.round((quota || 0) * 100)}%)`
+        : 'Nessun click verso il sito negli ultimi 3 giorni';
+      if (pixel) det10 += ` · Pixel «${pixel.nome}»: ultimo evento ${oreMuto < 1 ? 'meno di un\'ora fa' : oreMuto === 1 ? '1 ora fa' : `${oreMuto} ore fa`}`;
+      if (uscita >= 30 && visite === 0) {
+        e10 = 'CRITICO';
+        det10 = `${uscita} click verso il sito negli ultimi 3 giorni ma NESSUNA visita registrata dal Pixel: pixel tolto dalla pagina o sito che non carica`;
+      } else if (pixel && oreMuto >= 48 && uscita >= 10) {
+        e10 = 'CRITICO';
+        det10 = `Il Pixel «${pixel.nome}» non riceve eventi da ${oreMuto} ore mentre le inserzioni mandano traffico al sito (${uscita} click in 3 giorni): tracciamento interrotto`;
+      } else if (uscita >= 50 && quota < 0.3) {
+        e10 = 'WARNING';
+        det10 = `Solo il ${Math.round(quota * 100)}% dei click arriva alla pagina (${visite} visite su ${uscita} click in 3 giorni): sito lento o Pixel che si carica tardi`;
+      }
+      righe.push({
+        check: 'pixel_capi', valore: `${visite}/${uscita}`,
+        baseline: oreMuto != null ? `${oreMuto}h` : '', esito: e10, dettaglio: det10,
+      });
+    }
+  } catch (err) {}
+
+  // CHECK 11: sito / landing raggiungibile. Le pagine si prendono dalla colonna
+  // di config `url_sito` (una o più, separate da virgola); se è vuota, dai link
+  // delle inserzioni attive (massimo 3 pagine diverse). CRITICO se la pagina non
+  // risponde, non esiste o va in errore; WARNING se è molto lenta o blocca il
+  // controllo automatico.
+  try {
+    let pagine = String(cfg.url_sito || '').split(',').map(x => x.trim()).filter(x => /^https?:\/\//i.test(x));
+    if (pagine.length === 0) {
+      const ads = await this.helpers.httpRequest({
+        method: 'GET',
+        url: `https://graph.facebook.com/v21.0/${cfg.ad_account_id}/ads`,
+        qs: {
+          fields: 'creative{link_url,object_story_spec,asset_feed_spec}',
+          filtering: JSON.stringify([{ field: 'effective_status', operator: 'IN', value: ['ACTIVE'] }]),
+          limit: 50,
+          access_token: cfg.meta_token,
+        },
+        json: true,
+      });
+      const link = [];
+      for (const a of ads.data || []) {
+        const c = a.creative || {};
+        const oss = c.object_story_spec || {};
+        link.push(c.link_url, oss.link_data?.link, oss.link_data?.call_to_action?.value?.link,
+          oss.video_data?.call_to_action?.value?.link, oss.template_data?.link);
+        for (const u of c.asset_feed_spec?.link_urls || []) link.push(u.website_url);
+      }
+      const social = /(facebook\.com|fb\.me|instagram\.com|wa\.me|whatsapp\.com|m\.me|messenger\.com)/i;
+      const viste = new Set();
+      for (const u of link) {
+        if (!u || !/^https?:\/\//i.test(u) || social.test(u)) continue;
+        const pulita = u.split('#')[0].split('?')[0];
+        if (!viste.has(pulita)) viste.add(pulita);
+      }
+      pagine = Array.from(viste).slice(0, 3);
+    }
+    if (pagine.length > 0) {
+      const problemi = [];
+      let peggiore = 'OK', lenta = 0, ok = 0;
+      const RANGO = { OK: 0, WARNING: 1, CRITICO: 2 };
+      for (const url of pagine) {
+        const t0 = Date.now();
+        let esitoP = 'OK', nota = '';
+        try {
+          const res = await this.helpers.httpRequest({
+            method: 'GET', url, returnFullResponse: true, ignoreHttpStatusErrors: true, timeout: 20000,
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', Accept: 'text/html' },
+          });
+          const sec = (Date.now() - t0) / 1000;
+          lenta = Math.max(lenta, sec);
+          const st = Number(res.statusCode);
+          if (st >= 500 || st === 404 || st === 410) { esitoP = 'CRITICO'; nota = `errore ${st}`; }
+          else if (st >= 400) { esitoP = 'WARNING'; nota = `risponde ${st} (forse blocca i controlli automatici: aprila a mano)`; }
+          else if (sec > 8) { esitoP = 'WARNING'; nota = `lenta: ${sec.toFixed(1)} secondi`; }
+        } catch (err) {
+          esitoP = 'CRITICO';
+          nota = /timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(String(err.message)) ? 'non risponde (oltre 20 secondi)' : 'non raggiungibile';
+        }
+        if (esitoP === 'OK') ok++;
+        else problemi.push(`${url} ${nota}`);
+        if (RANGO[esitoP] > RANGO[peggiore]) peggiore = esitoP;
+      }
+      const det11 = problemi.length === 0
+        ? `${pagine.length === 1 ? 'Pagina raggiungibile' : `${pagine.length} pagine raggiungibili`} (${lenta.toFixed(1)}s la più lenta): ${pagine.join(', ')}`
+        : `Pagina con problemi: ${problemi.join('; ')}`;
+      righe.push({ check: 'sito', valore: `${ok}/${pagine.length}`, baseline: lenta.toFixed(1) + 's', esito: peggiore, dettaglio: det11 });
     }
   } catch (err) {}
 

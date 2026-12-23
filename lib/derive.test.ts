@@ -170,6 +170,39 @@ describe("deriveDashboard · appuntamenti GHL", () => {
   });
 });
 
+describe("deriveDashboard · integrazione Meta → CRM", () => {
+  const log = (meta7: number, crm7: string, tsCrm = OGGI_810) => [
+    riga({ check: "volume_lead", valore: "0", dettaglio: `Lead ultimi 7gg: ${meta7} vs ~20 attesi (-10%)`, timestamp: OGGI }),
+    riga({ agente: "sentinella-ghl", check: "ghl_lead", valore: crm7, timestamp: tsCrm }),
+  ];
+  const integr = (l: RigaLog[]) =>
+    deriveDashboard([cfg("ACME")], l).clienti[0].checks.find((c) => c.check === "integrazione_crm");
+
+  it("lead su Meta e zero nel CRM: CRITICO, colora il cliente e finisce nel feed", () => {
+    const d = deriveDashboard([cfg("ACME")], log(23, "0"));
+    const c = d.clienti[0];
+    expect(c.checks.find((x) => x.check === "integrazione_crm")?.esito).toBe("CRITICO");
+    expect(c.esito).toBe("CRITICO");
+    expect(d.feed.some((f) => f.check === "integrazione_crm" && f.esito === "CRITICO")).toBe(true);
+  });
+
+  it("meno della metà dei lead arriva nel CRM: WARNING", () => {
+    expect(integr(log(10, "3"))?.esito).toBe("WARNING");
+  });
+
+  it("lead allineati: OK", () => {
+    expect(integr(log(10, "9"))?.esito).toBe("OK");
+  });
+
+  it("pochi lead su Meta (sotto 5): nessun giudizio", () => {
+    expect(integr(log(3, "0"))).toBeUndefined();
+  });
+
+  it("dato CRM vecchio (di un giro precedente): nessun giudizio", () => {
+    expect(integr(log(23, "0", "2026-09-03 08:10:00"))).toBeUndefined();
+  });
+});
+
 describe("deriveDashboard · acquisti (e-commerce)", () => {
   // Esecuzioni del 5 e 6 settembre: dati del 4 e del 5
   const base = (acq: string, serie?: string) => [

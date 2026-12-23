@@ -72,7 +72,9 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
       dove: "spesa-lead",
       gravita: "CRITICO",
       causa:
-        "Spesa senza lead: controlla tracciamento (Pixel/CAPI) e form, o l'erogazione delle campagne.",
+        usaCrm && metaLead7 > 0
+          ? `Meta registra ${formatNumero(metaLead7)} lead ma nel CRM non ne arriva nessuno: il collegamento modulo → GHL è interrotto.`
+          : "Spesa senza lead: controlla tracciamento (Pixel/CAPI) e form, o l'erogazione delle campagne.",
     };
   } else if (convAppunt != null && convAppunt < SOGLIA_APPUNT && appunt7 === 0) {
     rottura = {

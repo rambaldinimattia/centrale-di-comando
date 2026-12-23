@@ -121,6 +121,8 @@ export function deriveDashboard(
   const nomi = new Set<string>(config.map((c) => c.cliente.trim()));
 
   const clienti: ClienteDerivato[] = [];
+  // Allarmi calcolati dalla Centrale (non presenti nel log), per il feed
+  const sintetici: { cliente: string; check: CheckDerivato }[] = [];
   // Durata degli alert ancora aperti, per cliente+check (usata dal feed)
   const durataPerCheck = new Map<string, number>();
 
@@ -171,6 +173,21 @@ export function deriveDashboard(
     // stato del cliente. È il check CRM (ghl_lead), coi lead reali, a governare la
     // salute dei lead. Senza CRM, volume_lead conta come prima.
     const hasCrmLead = checks.some((c) => c.check === "ghl_lead");
+
+    // Integrazione Meta → CRM (calcolata qui, non scritta dalla Sentinella):
+    // Meta registra lead negli ultimi 7 giorni ma nel CRM ne arrivano pochi o
+    // nessuno = il collegamento modulo → GHL è interrotto. Si confrontano solo
+    // dati freschi di entrambi i lati, sulla stessa finestra di 7 giorni.
+    const integrazione = checkIntegrazione(
+      checks.find((c) => c.check === "volume_lead"),
+      checks.find((c) => c.check === "ghl_lead"),
+      isFresh
+    );
+    if (integrazione) {
+      checks.push(integrazione);
+      if (integrazione.esito !== "OK") sintetici.push({ cliente: nome, check: integrazione });
+    }
+
     const esitoEff = (c: { check: string; esito: Esito }): Esito =>
       hasCrmLead && c.check === "volume_lead" ? "OK" : c.esito;
 
@@ -183,7 +200,13 @@ export function deriveDashboard(
     let checkPeggiore: CheckDerivato | null = null;
     for (const c of checks) {
       if (!isFresh(c)) continue;
-      if (!checkPeggiore || RANK[esitoEff(c)] > RANK[esitoEff(checkPeggiore)]) {
+      // A parità di gravità vince l'integrazione: spiega la causa, non il sintomo
+      const piuGrave = !checkPeggiore || RANK[esitoEff(c)] > RANK[esitoEff(checkPeggiore)];
+      const pariMaCausa =
+        checkPeggiore != null &&
+        c.check === "integrazione_crm" &&
+        RANK[esitoEff(c)] === RANK[esitoEff(checkPeggiore)];
+      if (piuGrave || pariMaCausa) {
         checkPeggiore = c;
       }
     }
@@ -380,7 +403,7 @@ export function deriveDashboard(
   // La durata ("da N giorni") va solo sulla riga più recente di un alert ancora
   // aperto: le righe precedenti della stessa serie restano storia.
   const conDurata = new Set<string>();
-  const feed: AlertFeedItem[] = log
+  const feedLog: AlertFeedItem[] = log
     .filter((r) => r.esito && r.esito !== "OK" && nomi.has(r.cliente?.trim()))
     .sort((a, b) => tsValue(b.timestamp) - tsValue(a.timestamp))
     .slice(0, 200)
@@ -407,6 +430,18 @@ export function deriveDashboard(
         giorniAllarme,
       };
     });
+  const feed: AlertFeedItem[] = [
+    ...sintetici.map(({ cliente, check }) => ({
+      timestamp: check.timestamp,
+      cliente,
+      check: check.check,
+      esito: check.esito,
+      dettaglio: check.dettaglio,
+      alert_inviato: false,
+      azione_consigliata: consiglioPer(check.check, check.esito),
+    })),
+    ...feedLog,
+  ].sort((a, b) => tsValue(b.timestamp) - tsValue(a.timestamp));
 
   return {
     clienti,
@@ -415,6 +450,46 @@ export function deriveDashboard(
     nWarning,
     feed,
     fonte: opts.fonte,
+  };
+}
+
+// Lead Meta degli ultimi 7 giorni, dal dettaglio di volume_lead
+// ("Lead ultimi 7gg: 23 vs ~29 attesi" oppure "Lead ieri: 0 · ultimi 7gg: 2").
+export function leadMeta7(dettaglio: string | undefined): number | null {
+  const m = String(dettaglio ?? "").match(/ultimi\s+7gg:\s*(\d+)/i);
+  return m ? Number(m[1]) : null;
+}
+
+// Soglie: almeno 5 lead su Meta in 7 giorni per giudicare (sotto è rumore).
+const MIN_LEAD_INTEGRAZIONE = 5;
+
+function checkIntegrazione(
+  meta: CheckDerivato | undefined,
+  crm: CheckDerivato | undefined,
+  isFresh: (c: { timestamp: string }) => boolean
+): CheckDerivato | null {
+  if (!meta || !crm || !isFresh(meta) || !isFresh(crm)) return null;
+  const m = leadMeta7(meta.dettaglio);
+  const c = parseNum(crm.valore);
+  if (m == null || c == null || m < MIN_LEAD_INTEGRAZIONE) return null;
+  let esito: Esito = "OK";
+  let dettaglio = `Meta ${m} lead in 7 giorni, CRM ${c}: i lead arrivano in GHL`;
+  if (c === 0) {
+    esito = "CRITICO";
+    dettaglio = `Meta ha registrato ${m} lead in 7 giorni ma nel CRM non ne è arrivato nessuno: il collegamento modulo → GHL è interrotto`;
+  } else if (c < m * 0.5) {
+    esito = "WARNING";
+    dettaglio = `Meta ha registrato ${m} lead in 7 giorni, nel CRM ne sono arrivati ${c}: più della metà si perde fra il modulo e GHL`;
+  }
+  const ts = tsValue(meta.timestamp) >= tsValue(crm.timestamp) ? meta.timestamp : crm.timestamp;
+  return {
+    check: "integrazione_crm",
+    valore: `${c}/${m}`,
+    baseline: String(m),
+    esito,
+    dettaglio,
+    alert_inviato: false,
+    timestamp: ts,
   };
 }
 

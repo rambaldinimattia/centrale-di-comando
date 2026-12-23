@@ -3,6 +3,7 @@
 import {
   COLORE_ESITO,
   LABEL_ESITO,
+  checkLabel,
   formatDecimale,
   formatDurataAllarme,
   formatEuro,
@@ -41,6 +42,9 @@ function fmtBaseline(n: number): string {
 
 // Dettaglio del check campagne_issues senza il prefisso ridondante col titolo
 // della casella: "Campagne con problemi: X (motivo)" → "X (motivo)".
+// Controlli tecnici mostrati insieme: dal collegamento col CRM alla pagina
+const CONTROLLI_TECNICI = ["integrazione_crm", "ghl_lead_fermi", "pixel_capi", "sito"];
+
 function descriviProblemiCampagne(dettaglio: string): string {
   return dettaglio.replace(/^\s*Campagne con problemi:\s*/i, "").trim() || dettaglio;
 }
@@ -361,6 +365,38 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
           )}
         </div>
       )}
+
+      {/* Controlli tecnici: integrazione Meta → CRM, lead fermi, Pixel, sito */}
+      {(() => {
+        const tecnici = CONTROLLI_TECNICI.map((k) =>
+          cliente.checks.find((c) => c.check === k)
+        ).filter((c): c is NonNullable<typeof c> => c != null);
+        if (tecnici.length === 0) return null;
+        return (
+          <div className="px-6 py-4 border-t border-bordo">
+            <p className="etichetta text-taupe mb-3">Controlli tecnici</p>
+            <ul className="space-y-2.5">
+              {tecnici.map((c) => (
+                <li key={c.check} className="flex items-start gap-2.5">
+                  <span
+                    aria-hidden
+                    className="mt-[0.3rem] shrink-0 rounded-full"
+                    style={{ width: 8, height: 8, backgroundColor: COLORE_ESITO[c.esito] }}
+                  />
+                  <p className="text-[0.75rem] leading-relaxed text-inchiostro">
+                    <strong className="font-medium">{checkLabel(c.check)}</strong>
+                    <span className="sr-only"> ({LABEL_ESITO[c.esito]})</span>
+                    <span style={{ color: c.esito === "OK" ? "#6E6352" : COLORE_ESITO[c.esito] }}>
+                      {" "}
+                      · {c.dettaglio}
+                    </span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
 
       {/* Opportunità / pipeline dal CRM */}
       {cliente.opportunita && (
