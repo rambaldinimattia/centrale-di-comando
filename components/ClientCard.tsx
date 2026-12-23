@@ -51,8 +51,17 @@ export function ClientCard({ cliente, selezionato, onClick }: ClientCardProps) {
         ) : (
           <div className="grid grid-cols-3 gap-2">
             <MiniStat label="Spesa ieri" valore={formatEuro(cliente.spesaIeri)} />
-            <MiniStat label="Lead ieri" valore={formatNumero(cliente.leadIeri)} />
-            <MiniStat label="CPL" valore={cliente.cpl != null ? formatEuro(cliente.cpl) : "—"} />
+            {cliente.risultato === "acquisti" ? (
+              <>
+                <MiniStat label="Acquisti ieri" valore={formatNumero(cliente.acquistiIeri)} />
+                <MiniStat label="Costo/acq." valore={cliente.cpa != null ? formatEuro(cliente.cpa) : "—"} />
+              </>
+            ) : (
+              <>
+                <MiniStat label="Lead ieri" valore={formatNumero(cliente.leadIeri)} />
+                <MiniStat label="CPL" valore={cliente.cpl != null ? formatEuro(cliente.cpl) : "—"} />
+              </>
+            )}
           </div>
         )}
       </div>

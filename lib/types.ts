@@ -17,6 +17,7 @@ export type CheckTipo =
   | "stanchezza"
   | "pixel_capi" // salute tracciamento: volume eventi Pixel/CAPI + match quality
   | "erogazione" // delivery: spesa troppo sotto il budget atteso (inserzione ferma)
+  | "acquisti" // e-commerce: acquisti dal Pixel (serie giornaliera in serie_crm)
   // CRM (GoHighLevel)
   | "ghl_lead"
   | "ghl_contatti"
@@ -85,7 +86,14 @@ export interface PuntoStorico {
   lead: number; // lead tracciati da Meta quel giorno
   spesa: number;
   leadCrm?: number; // lead reali dal CRM quel giorno (se disponibili)
+  acquisti?: number; // acquisti dal Pixel Meta quel giorno (clienti e-commerce)
+  valoreAcquisti?: number; // valore € di quegli acquisti (se Meta lo riporta)
 }
+
+// Cosa produce la spesa del cliente: lead (default) o acquisti (e-commerce).
+// "acquisti" = il cliente ha acquisti e nessun lead negli ultimi 30 giorni:
+// la Centrale mostra acquisti e costo per acquisto al posto di lead e CPL.
+export type Risultato = "lead" | "acquisti";
 
 // Salute tecnica delle automazioni GHL (dal check ghl_automazioni)
 export interface Automazioni {
@@ -124,6 +132,12 @@ export interface ClienteDerivato {
   spesaIeri: number | null;
   leadIeri: number | null;
   cpl: number | null;
+  // Acquisti dal Pixel (null = nessun acquisto tracciato: cliente a lead)
+  acquistiIeri: number | null;
+  valoreAcquistiIeri: number | null; // null anche se Meta non riporta il valore
+  cpa: number | null; // costo per acquisto ieri = spesa ieri ÷ acquisti ieri
+  haAcquisti: boolean; // la Sentinella traccia acquisti per questo cliente
+  risultato: Risultato;
   // Numero di campagne con problemi (0 = nessun problema; null = non monitorato)
   campagneProblemi: number | null;
   // CRM (GoHighLevel): lead reali negli ultimi 7 giorni (tag lead) — null = non monitorato

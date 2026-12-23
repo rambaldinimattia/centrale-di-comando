@@ -170,6 +170,56 @@ describe("deriveDashboard · appuntamenti GHL", () => {
   });
 });
 
+describe("deriveDashboard · acquisti (e-commerce)", () => {
+  // Esecuzioni del 5 e 6 settembre: dati del 4 e del 5
+  const base = (acq: string, serie?: string) => [
+    riga({ check: "spesa_giorno", valore: "20", timestamp: "2026-09-05 08:00:00" }),
+    riga({ check: "volume_lead", valore: "0", timestamp: "2026-09-05 08:00:00" }),
+    riga({ check: "spesa_giorno", valore: "30", timestamp: "2026-09-06 08:00:00" }),
+    riga({ check: "volume_lead", valore: "0", timestamp: "2026-09-06 08:00:00" }),
+    riga({ check: "acquisti", valore: acq, baseline: "120", timestamp: "2026-09-06 08:00:00", serie_crm: serie }),
+  ];
+
+  it("senza lead e con acquisti il cliente è e-commerce: acquisti ieri e costo per acquisto", () => {
+    const c = deriveDashboard([cfg("ACME")], base("2")).clienti[0];
+    expect(c.risultato).toBe("acquisti");
+    expect(c.acquistiIeri).toBe(2);
+    expect(c.valoreAcquistiIeri).toBe(120);
+    expect(c.cpa).toBe(15);
+  });
+
+  it("la serie in serie_crm riempie lo storico anche dei giorni prima del check", () => {
+    const c = deriveDashboard([cfg("ACME")], base("2", "2026-09-04:1:59.9,2026-09-05:2:120")).clienti[0];
+    expect(c.storico.map((p) => [p.giorno, p.acquisti, p.valoreAcquisti])).toEqual([
+      ["2026-09-04", 1, 59.9],
+      ["2026-09-05", 2, 120],
+    ]);
+  });
+
+  it("senza serie usa il valore del check per il suo giorno e 0 per gli altri", () => {
+    const c = deriveDashboard([cfg("ACME")], base("2")).clienti[0];
+    expect(c.storico.map((p) => p.acquisti)).toEqual([0, 2]);
+  });
+
+  it("con lead e acquisti resta un cliente a lead (gli acquisti si aggiungono)", () => {
+    const log = base("2").map((r) =>
+      r.check === "volume_lead" ? { ...r, valore: "3" } : r
+    );
+    const c = deriveDashboard([cfg("ACME")], log).clienti[0];
+    expect(c.risultato).toBe("lead");
+    expect(c.haAcquisti).toBe(true);
+  });
+
+  it("senza riga acquisti nulla cambia per i clienti a lead", () => {
+    const log = base("2").filter((r) => r.check !== "acquisti");
+    const c = deriveDashboard([cfg("ACME")], log).clienti[0];
+    expect(c.risultato).toBe("lead");
+    expect(c.haAcquisti).toBe(false);
+    expect(c.acquistiIeri).toBeNull();
+    expect(c.storico.every((p) => p.acquisti === undefined)).toBe(true);
+  });
+});
+
 describe("deriveDashboard · CPL 24h", () => {
   it("calcola il CPL come spesa ieri / lead ieri", () => {
     const config = [cfg("ACME")];

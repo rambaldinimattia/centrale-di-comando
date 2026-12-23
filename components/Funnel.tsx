@@ -18,7 +18,7 @@ const WARNING = "#B67B2E";
 const CRITICO = "#8E2A3C";
 const OK = "#4A6B4F";
 
-function somma(dati: PuntoStorico[], campo: "lead" | "spesa"): number {
+function somma(dati: PuntoStorico[], campo: "lead" | "spesa" | "acquisti" | "valoreAcquisti"): number {
   return dati.reduce((s, p) => s + (p[campo] ?? 0), 0);
 }
 
@@ -28,7 +28,7 @@ const SOGLIA_APPUNT = 0.1;
 const SOGLIA_TRACCIAMENTO = 1.2;
 
 interface Rottura {
-  dove: "spesa-lead" | "lead-appunt";
+  dove: "spesa-lead" | "lead-appunt" | "spesa-acquisti";
   causa: string;
   gravita: "WARNING" | "CRITICO";
 }
@@ -52,6 +52,7 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
 
   const storico7 = (cliente.storico ?? []).slice(-7);
   const spesa7 = somma(storico7, "spesa");
+  if (cliente.risultato === "acquisti") return <FunnelVendite radice={radice} storico7={storico7} spesa7={spesa7} />;
   const metaLead7 = somma(storico7, "lead");
   const crmLead7 = cliente.leadCrm; // già su 7 giorni
   const usaCrm = crmLead7 != null;
@@ -156,6 +157,70 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
             style={{ color: rottura.gravita === "CRITICO" ? CRITICO : WARNING }}
           >
             Dove si rompe · {rottura.dove === "spesa-lead" ? "Spesa → Lead" : "Lead → Appuntamenti"}
+          </p>
+          <p className="text-[0.72rem] text-inchiostro leading-relaxed">{rottura.causa}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Variante e-commerce: Spesa → Acquisti (dal Pixel), con costo per acquisto e
+// ROAS quando Meta riporta il valore degli acquisti.
+function FunnelVendite({
+  radice,
+  storico7,
+  spesa7,
+}: {
+  radice: React.RefObject<HTMLDivElement>;
+  storico7: PuntoStorico[];
+  spesa7: number;
+}) {
+  const acq7 = somma(storico7, "acquisti");
+  const valore7 = somma(storico7, "valoreAcquisti");
+  if (spesa7 <= 0 && acq7 <= 0) return null;
+  const cpa = acq7 > 0 ? spesa7 / acq7 : null;
+  const roas = valore7 > 0 && spesa7 > 0 ? valore7 / spesa7 : null;
+  const rottura: Rottura | null =
+    spesa7 > 0 && acq7 === 0
+      ? {
+          dove: "spesa-acquisti",
+          gravita: "CRITICO",
+          causa:
+            "Spesa senza acquisti: controlla il Pixel (evento Purchase), il checkout e l'erogazione delle campagne.",
+        }
+      : null;
+
+  return (
+    <div ref={radice} className="px-6 py-5 border-t border-bordo">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-4">
+        <p className="etichetta text-taupe">Funnel · ultimi 7 giorni</p>
+        {!rottura && (
+          <span className="etichetta text-[0.6rem]" style={{ color: OK }}>
+            Catena in salute
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col sm:flex-row sm:items-stretch gap-2">
+        <Nodo label="Spesa 7g" valore={formatEuro(spesa7)} tenue />
+        <Freccia
+          etichetta={cpa != null ? `Costo/acq. ${formatEuro(cpa)}` : "—"}
+          evidenzia={rottura ? rottura.gravita : null}
+        />
+        <Nodo
+          label="Acquisti · Meta"
+          valore={formatNumero(acq7)}
+          sub={
+            valore7 > 0
+              ? `${formatEuro(valore7)}${roas != null ? ` · ROAS ${roas.toFixed(1).replace(".", ",")}` : ""}`
+              : undefined
+          }
+        />
+      </div>
+      {rottura && (
+        <div className="cdc-rottura mt-3 pl-3 py-2" style={{ borderLeft: `2px solid ${CRITICO}` }}>
+          <p className="etichetta mb-1" style={{ color: CRITICO }}>
+            Dove si rompe · Spesa → Acquisti
           </p>
           <p className="text-[0.72rem] text-inchiostro leading-relaxed">{rottura.causa}</p>
         </div>

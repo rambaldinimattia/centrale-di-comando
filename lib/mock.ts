@@ -72,6 +72,20 @@ export const MOCK_CONFIG: ConfigCliente[] = [
     telegram_tag: "@marco_omc",
   },
   {
+    // Cliente e-commerce: vende online, nessun lead (acquisti dal Pixel)
+    cliente: "Boutique Seta & Lino",
+    attivo: true,
+    ad_account_id: "act_667788990011",
+    dataset_id: "ds_9006",
+    n8n_workflow_ids: "",
+    soglia_calo_eventi_warn: 25,
+    soglia_calo_eventi_crit: 50,
+    min_eventi_giorno: null,
+    giorni_token_warn: 7,
+    spesa_max_giorno: 60,
+    telegram_tag: "@marco_omc",
+  },
+  {
     cliente: "Immobiliare Costa Blu",
     attivo: false,
     ad_account_id: "act_556677889900",
@@ -97,6 +111,15 @@ const SERIE: Record<string, Array<[number, number]>> = {
     [7, 105],
     [8, 112],
     [7, 108],
+  ],
+  "Boutique Seta & Lino": [
+    [0, 21],
+    [0, 24],
+    [0, 19],
+    [0, 26],
+    [0, 22],
+    [0, 18],
+    [0, 23],
   ],
   "Studio Dentistico Bianchi": [
     [5, 62],
@@ -417,9 +440,56 @@ const ALERT_STORICI: RigaLog[] = [
   },
 ];
 
+// Acquisti della Boutique: [acquisti, valore €] per giorno del dato (6..0)
+const ACQUISTI_BOUTIQUE: Array<[number, number]> = [
+  [1, 64],
+  [0, 0],
+  [2, 139],
+  [1, 72],
+  [0, 0],
+  [1, 58],
+  [2, 126],
+];
+
+function acquistiBoutique(): RigaLog[] {
+  const serie = ACQUISTI_BOUTIQUE.map(([n, v], idx) => {
+    const giorniIndietro = ACQUISTI_BOUTIQUE.length - 1 - idx;
+    // il dato si riferisce al giorno prima dell'esecuzione
+    const g = giornoFa(giorniIndietro + 1).slice(0, 10);
+    return `${g}:${n}:${v}`;
+  }).join(",");
+  const [nIeri, vIeri] = ACQUISTI_BOUTIQUE[ACQUISTI_BOUTIQUE.length - 1];
+  const base = {
+    agente: "Sentinella",
+    cliente: "Boutique Seta & Lino",
+    alert_inviato: false,
+  };
+  return [
+    {
+      ...base,
+      timestamp: OGGI,
+      check: "acquisti",
+      valore: String(nIeri),
+      baseline: String(vIeri),
+      esito: "OK",
+      dettaglio: "Acquisti ieri: 2 · ultimi 7gg: 7 (459€) · costo per acquisto 21.86€ · ROAS 3.00",
+      serie_crm: serie,
+    },
+    {
+      ...base,
+      timestamp: OGGI,
+      check: "campagne_issues",
+      valore: "1/0",
+      baseline: "0",
+      esito: "OK",
+      dettaglio: "1 campagne attive, nessun problema di delivery",
+    },
+  ];
+}
+
 export function getMockLog(): RigaLog[] {
   const storico = Object.keys(SERIE).flatMap((c) => serieToStorico(c));
-  return [...storico, ...ULTIMA_ESECUZIONE, ...ALERT_STORICI];
+  return [...storico, ...ULTIMA_ESECUZIONE, ...ALERT_STORICI, ...acquistiBoutique()];
 }
 
 export function getMockConfig(): ConfigCliente[] {

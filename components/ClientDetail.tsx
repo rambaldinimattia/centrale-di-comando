@@ -23,7 +23,7 @@ const PERIODI: { k: Periodo; label: string }[] = [
   { k: "30g", label: "30 giorni" },
 ];
 
-function somma(dati: PuntoStorico[], campo: "lead" | "spesa"): number {
+function somma(dati: PuntoStorico[], campo: "lead" | "spesa" | "acquisti" | "valoreAcquisti"): number {
   return dati.reduce((s, p) => s + (p[campo] ?? 0), 0);
 }
 
@@ -76,6 +76,21 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
     lead = somma(w, "lead");
     cpl = lead > 0 ? spesa / lead : null;
   }
+
+  // Clienti e-commerce: acquisti e costo per acquisto al posto di lead e CPL
+  const vendite = cliente.risultato === "acquisti";
+  let acquisti: number | null;
+  let valoreAcq: number | null;
+  if (periodo === "24h") {
+    acquisti = cliente.acquistiIeri;
+    valoreAcq = cliente.valoreAcquistiIeri;
+  } else {
+    const w = periodo === "30g" ? storico.slice(-30) : storico.slice(-7);
+    acquisti = somma(w, "acquisti");
+    valoreAcq = somma(w, "valoreAcquisti") || null;
+  }
+  const cpa = spesa != null && acquisti != null && acquisti > 0 ? spesa / acquisti : null;
+  const roas = spesa != null && spesa > 0 && valoreAcq != null ? valoreAcq / spesa : null;
 
   const spesaOltre = periodo === "24h" && tetto != null && spesa != null && spesa > tetto;
 
@@ -139,6 +154,38 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
           }
           allarme={spesaOltre}
         />
+        {vendite ? (
+          <>
+            <MetricCard
+              label={`Acquisti ${suffisso}`}
+              valore={formatNumero(acquisti)}
+              n={acquisti}
+              format={formatNumero}
+              sotto={
+                valoreAcq != null
+                  ? `Valore ${formatEuro(valoreAcq)}`
+                  : "Acquisti sul sito (Pixel Meta)"
+              }
+            />
+            <MetricCard
+              label={`Costo per acquisto ${suffisso}`}
+              valore={cpa != null ? formatEuro(cpa) : "n/d"}
+              n={cpa}
+              format={formatEuro}
+              sotto={
+                cpa == null
+                  ? "Nessun acquisto nel periodo"
+                  : roas != null
+                    ? `ROAS ${formatDecimale(roas)}`
+                    : periodo === "24h"
+                      ? "Spesa ÷ acquisti"
+                      : "Media del periodo"
+              }
+              na={cpa == null}
+            />
+          </>
+        ) : (
+          <>
         <MetricCard
           label={`Lead ${suffisso}`}
           valore={formatNumero(lead)}
@@ -160,6 +207,8 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
           }
           na={cpl == null}
         />
+          </>
+        )}
         <MetricCard
           label="Campagne con problemi"
           valore={
@@ -185,7 +234,9 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
       <Funnel cliente={cliente} />
 
       {/* CRM (GoHighLevel) — lead reali (tag OPPURE telefono+email); segue il periodo */}
+      {/* Nascosto per i clienti e-commerce: senza lead mostrerebbe solo zeri */}
       {cliente.leadCrm != null &&
+        !vendite &&
         (() => {
           const e = cliente.leadCrmEsito;
           const allarme = e === "CRITICO" || e === "WARNING";
@@ -357,7 +408,10 @@ export function ClientDetail({ cliente }: { cliente: ClienteDerivato }) {
         <p className="etichetta text-taupe mb-4">
           Andamento · ultimi {giorniGrafico} giorni
         </p>
-        <HistoryChart dati={finestraGrafico} />
+        <HistoryChart
+          dati={finestraGrafico}
+          pannelli={vendite ? ["acquisti"] : cliente.haAcquisti ? ["lead", "acquisti"] : ["lead"]}
+        />
       </div>
     </section>
   );

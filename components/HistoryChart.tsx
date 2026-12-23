@@ -9,9 +9,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 const useLayoutEffectIso = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 // ─────────────────────────────────────────────────────────────
-// Andamento giornaliero in DUE pannelli allineati sullo stesso asse dei
-// giorni: lead (barre) sopra, spesa (linea) sotto, ognuno con la propria
-// scala. Niente doppio asse sullo stesso grafico: l'allineamento di due scale
+// Andamento giornaliero in pannelli allineati sullo stesso asse dei giorni:
+// risultati a barre sopra (lead, acquisti o entrambi), spesa (linea) sotto,
+// ognuno con la propria scala. Niente doppio asse sullo stesso grafico: l'allineamento di due scale
 // diverse è arbitrario e suggerisce correlazioni che non ci sono.
 // Interattivo: passando sopra (o col tab) a un giorno compare la scheda con
 // tutti i valori di quel giorno. Animazioni sobrie, disattivate con
@@ -25,6 +25,8 @@ const INCHIOSTRO = "#2C2420";
 const TESTO_TENUE = "#8C7F69";
 const GRIGLIA = "#ECE5D7";
 const SUPERFICIE = "#FDFBF6";
+const VERDE = "#4A6B4F"; // acquisti, quando affiancano i lead
+const VERDE_CHIARO = "#5E8463";
 
 // Geometria (unità del viewBox). La larghezza è quella reale del contenitore
 // (misurata), così i testi restano alla loro dimensione anche su mobile e si
@@ -32,13 +34,13 @@ const SUPERFICIE = "#FDFBF6";
 const W_INIZIALE = 720;
 const PAD_L = 40; // etichette della scala
 const PAD_R = 58; // etichetta del valore finale della spesa
-const TOP_LEAD = 30;
-const H_LEAD = 150;
-const TOP_SPESA = TOP_LEAD + H_LEAD + 50;
+const TOP_BARRE = 30; // cima del primo pannello a barre
+const H_BARRE_SOLO = 150; // altezza con un solo pannello a barre
+const H_BARRE_DOPPIO = 110; // altezza di ciascuno quando sono due
+const STACCO = 50; // spazio fra un pannello e il successivo (titolo compreso)
 const H_SPESA = 86;
-const BASE_SPESA = TOP_SPESA + H_SPESA;
-const H = BASE_SPESA + 32;
-const BASE_LEAD = TOP_LEAD + H_LEAD;
+
+export type TipoPannello = "lead" | "acquisti";
 
 // Massimo "pulito" della scala: 1, 2, 5, 10, 20… (con 2,5 per gli importi)
 function scalaPulita(max: number, interi: boolean): number {
@@ -57,7 +59,14 @@ function pathBarra(x: number, y: number, w: number, base: number): string {
   return `M${x},${base} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${base} Z`;
 }
 
-export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
+export function HistoryChart({
+  dati,
+  pannelli = ["lead"],
+}: {
+  dati: PuntoStorico[];
+  // Pannelli a barre da mostrare, dall'alto: lead (default), acquisti o entrambi
+  pannelli?: TipoPannello[];
+}) {
   const radice = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const idGradiente = `barra-${useId().replace(/:/g, "")}`;
@@ -94,7 +103,11 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
   const leadVal = (d: PuntoStorico) => (hasCrm ? d.leadCrm ?? 0 : d.lead);
 
   // Chiave dei dati: le animazioni ripartono quando cambiano periodo o cliente
-  const chiave = (dati ?? []).map((d) => `${d.giorno}:${leadVal(d)}:${d.spesa}`).join("|");
+  const acqVal = (d: PuntoStorico) => d.acquisti ?? 0;
+  const chiave =
+    pannelli.join(",") +
+    "|" +
+    (dati ?? []).map((d) => `${d.giorno}:${leadVal(d)}:${acqVal(d)}:${d.spesa}`).join("|");
 
   useGSAP(
     () => {
@@ -132,14 +145,47 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
   const barW = Math.min(24, slot * 0.6);
   const xCentro = (i: number) => PAD_L + slot * i + slot / 2;
 
-  const leadMax = scalaPulita(Math.max(0, ...dati.map(leadVal)), true);
-  const spesaMax = scalaPulita(Math.max(0, ...dati.map((d) => d.spesa)), false);
-  const yLead = (v: number) => BASE_LEAD - (v / leadMax) * H_LEAD;
-  const ySpesa = (v: number) => BASE_SPESA - (v / spesaMax) * H_SPESA;
+  // Pannelli a barre impilati, poi la spesa: la geometria segue quanti sono
+  const hBarre = pannelli.length > 1 ? H_BARRE_DOPPIO : H_BARRE_SOLO;
+  const barre = pannelli.map((tipo, k) => {
+    const top = TOP_BARRE + k * (hBarre + STACCO);
+    const base = top + hBarre;
+    const val = tipo === "acquisti" ? acqVal : leadVal;
+    const max = scalaPulita(Math.max(0, ...dati.map(val)), true);
+    const y = (v: number) => base - (v / max) * hBarre;
+    // Etichette dirette selettive: solo il picco e l'ultimo giorno
+    const iMax = dati.reduce((m, d, i) => (val(d) > val(dati[m]) ? i : m), 0);
+    const etichette = new Set([iMax, n - 1].filter((i) => val(dati[i]) > 0));
+    // Righe della scala: 0, metà, massimo (la metà solo se è un numero intero)
+    const righe = [0, max / 2, max].filter((v) => Number.isInteger(v));
+    // Il primo pannello è bordeaux; gli acquisti accanto ai lead sono verdi
+    const verde = tipo === "acquisti" && k > 0;
+    const titolo =
+      tipo === "acquisti"
+        ? "Acquisti (Pixel Meta) · al giorno"
+        : hasCrm
+          ? "Lead reali (CRM) · al giorno"
+          : "Lead · al giorno";
+    return {
+      tipo,
+      top,
+      base,
+      val,
+      y,
+      etichette,
+      righe,
+      titolo,
+      colore: verde ? VERDE : BORDEAUX,
+      grad: `${idGradiente}-${k}`,
+      gradDa: verde ? VERDE_CHIARO : BORDEAUX_CHIARO,
+    };
+  });
+  const TOP_SPESA = TOP_BARRE + pannelli.length * (hBarre + STACCO);
+  const BASE_SPESA = TOP_SPESA + H_SPESA;
+  const H = BASE_SPESA + 32;
 
-  // Etichette dirette selettive: solo il picco e l'ultimo giorno
-  const iMax = dati.reduce((m, d, i) => (leadVal(d) > leadVal(dati[m]) ? i : m), 0);
-  const daEtichettare = new Set([iMax, n - 1].filter((i) => leadVal(dati[i]) > 0));
+  const spesaMax = scalaPulita(Math.max(0, ...dati.map((d) => d.spesa)), false);
+  const ySpesa = (v: number) => BASE_SPESA - (v / spesaMax) * H_SPESA;
 
   // Date sull'asse: una ogni `passoX` giorni, in base allo spazio reale per
   // giorno (~46px a etichetta). L'ultima c'è sempre; la precedente si salta
@@ -151,13 +197,11 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
   const areaSpesa = `${lineaSpesa} L${xCentro(n - 1)},${BASE_SPESA} L${xCentro(0)},${BASE_SPESA} Z`;
   const ultimo = dati[n - 1];
 
-  const titoloLead = hasCrm ? "Lead reali (CRM) · al giorno" : "Lead · al giorno";
   const sel = attivo != null ? dati[attivo] : null;
-
-  // Righe della scala: 0, metà, massimo (la metà solo se è un numero intero
-  // di lead; per la spesa sempre)
-  const righeLead = [0, leadMax / 2, leadMax].filter((v) => Number.isInteger(v));
   const righeSpesa = [0, spesaMax / 2, spesaMax];
+  const mostraLead = pannelli.includes("lead");
+  const mostraAcq = pannelli.includes("acquisti");
+  const descr = [mostraLead && "lead", mostraAcq && "acquisti", "spesa"].filter(Boolean).join(", ");
 
   return (
     <div ref={radice}>
@@ -167,48 +211,50 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
             viewBox={`0 0 ${W} ${H}`}
             width="100%"
             role="img"
-            aria-label={`Andamento di lead e spesa negli ultimi ${n} giorni. Vista tabella disponibile sotto il grafico.`}
+            aria-label={`Andamento di ${descr} negli ultimi ${n} giorni. Vista tabella disponibile sotto il grafico.`}
             style={{ display: "block" }}
           >
             <defs>
-              <linearGradient id={idGradiente} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={BORDEAUX_CHIARO} />
-                <stop offset="100%" stopColor={BORDEAUX} />
-              </linearGradient>
+              {barre.map((p) => (
+                <linearGradient key={p.grad} id={p.grad} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={p.gradDa} />
+                  <stop offset="100%" stopColor={p.colore} />
+                </linearGradient>
+              ))}
             </defs>
 
-            {/* ── Pannello lead ── */}
-            <TitoloPannello x={PAD_L} y={TOP_LEAD - 16} testo={titoloLead} />
-            {righeLead.map((v) => (
-              <RigaScala key={`gl-${v}`} larghezza={W} y={yLead(v)} etichetta={formatNumero(v)} base={v === 0} />
-            ))}
-            {dati.map((d, i) => {
-              const v = leadVal(d);
-              const x = xCentro(i) - barW / 2;
-              return (
-                <path
-                  key={`b-${d.giorno}`}
-                  className="cdc-barra"
-                  d={pathBarra(x, yLead(v), barW, BASE_LEAD)}
-                  fill={`url(#${idGradiente})`}
-                  style={{ opacity: attivo == null || attivo === i ? 1 : 0.45, transition: "opacity .15s ease" }}
-                />
-              );
-            })}
-            {Array.from(daEtichettare).map((i) => (
-              <text
-                key={`v-${i}`}
-                className="cdc-etichetta"
-                x={xCentro(i)}
-                y={yLead(leadVal(dati[i])) - 7}
-                textAnchor="middle"
-                fontSize={12}
-                fontWeight={500}
-                fill={INCHIOSTRO}
-                fontFamily="var(--font-jost), sans-serif"
-              >
-                {formatNumero(leadVal(dati[i]))}
-              </text>
+            {/* ── Pannelli a barre (lead / acquisti) ── */}
+            {barre.map((p) => (
+              <g key={`p-${p.tipo}`}>
+                <TitoloPannello x={PAD_L} y={p.top - 16} testo={p.titolo} />
+                {p.righe.map((v) => (
+                  <RigaScala key={`g-${p.tipo}-${v}`} larghezza={W} y={p.y(v)} etichetta={formatNumero(v)} base={v === 0} />
+                ))}
+                {dati.map((d, i) => (
+                  <path
+                    key={`b-${p.tipo}-${d.giorno}`}
+                    className="cdc-barra"
+                    d={pathBarra(xCentro(i) - barW / 2, p.y(p.val(d)), barW, p.base)}
+                    fill={`url(#${p.grad})`}
+                    style={{ opacity: attivo == null || attivo === i ? 1 : 0.45, transition: "opacity .15s ease" }}
+                  />
+                ))}
+                {Array.from(p.etichette).map((i) => (
+                  <text
+                    key={`v-${p.tipo}-${i}`}
+                    className="cdc-etichetta"
+                    x={xCentro(i)}
+                    y={p.y(p.val(dati[i])) - 7}
+                    textAnchor="middle"
+                    fontSize={12}
+                    fontWeight={500}
+                    fill={INCHIOSTRO}
+                    fontFamily="var(--font-jost), sans-serif"
+                  >
+                    {formatNumero(p.val(dati[i]))}
+                  </text>
+                ))}
+              </g>
             ))}
 
             {/* ── Pannello spesa ── */}
@@ -270,7 +316,7 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
                 <line
                   x1={xCentro(attivo)}
                   x2={xCentro(attivo)}
-                  y1={TOP_LEAD - 6}
+                  y1={TOP_BARRE - 6}
                   y2={BASE_SPESA}
                   stroke="#B9AE9A"
                   strokeWidth={1}
@@ -290,13 +336,18 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
               <rect
                 key={`h-${d.giorno}`}
                 x={xCentro(i) - slot / 2}
-                y={TOP_LEAD - 10}
+                y={TOP_BARRE - 10}
                 width={slot}
-                height={BASE_SPESA - TOP_LEAD + 10}
+                height={BASE_SPESA - TOP_BARRE + 10}
                 fill="transparent"
                 tabIndex={0}
                 role="button"
-                aria-label={`${formatGiornoBreve(d.giorno)}: ${formatNumero(leadVal(d))} lead, ${formatEuro(d.spesa)} di spesa`}
+                aria-label={`${formatGiornoBreve(d.giorno)}: ${[
+                  mostraLead && `${formatNumero(leadVal(d))} lead`,
+                  mostraAcq && `${formatNumero(acqVal(d))} acquisti`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}, ${formatEuro(d.spesa)} di spesa`}
                 style={{ outline: "none", cursor: "default" }}
                 onMouseEnter={() => setAttivo(i)}
                 onFocus={() => setAttivo(i)}
@@ -318,11 +369,22 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
               }}
             >
               <p className="etichetta text-taupe text-[0.6rem] mb-1.5">{formatGiornoBreve(sel.giorno)}</p>
-              <RigaScheda
-                chiave={<span style={{ width: 10, height: 10, background: BORDEAUX, display: "inline-block" }} />}
-                valore={formatNumero(leadVal(sel))}
-                etichetta={hasCrm ? `lead CRM · Meta ${formatNumero(sel.lead)}` : "lead"}
-              />
+              {barre.map((p) => (
+                <RigaScheda
+                  key={`s-${p.tipo}`}
+                  chiave={<span style={{ width: 10, height: 10, background: p.colore, display: "inline-block" }} />}
+                  valore={formatNumero(p.val(sel))}
+                  etichetta={
+                    p.tipo === "acquisti"
+                      ? sel.valoreAcquisti
+                        ? `acquisti · ${formatEuro(sel.valoreAcquisti)}`
+                        : "acquisti"
+                      : hasCrm
+                        ? `lead CRM · Meta ${formatNumero(sel.lead)}`
+                        : "lead"
+                  }
+                />
+              ))}
               <RigaScheda
                 chiave={<span style={{ width: 12, height: 2, background: TAUPE, display: "inline-block" }} />}
                 valore={formatEuro(sel.spesa)}
@@ -348,8 +410,11 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
             <thead>
               <tr className="etichetta text-taupe text-[0.6rem] text-left border-b border-bordo">
                 <th className="py-1.5 pr-4 font-medium">Giorno</th>
-                <th className="py-1.5 pr-4 font-medium text-right">{hasCrm ? "Lead CRM" : "Lead"}</th>
-                {hasCrm && <th className="py-1.5 pr-4 font-medium text-right">Lead Meta</th>}
+                {mostraLead && (
+                  <th className="py-1.5 pr-4 font-medium text-right">{hasCrm ? "Lead CRM" : "Lead"}</th>
+                )}
+                {mostraLead && hasCrm && <th className="py-1.5 pr-4 font-medium text-right">Lead Meta</th>}
+                {mostraAcq && <th className="py-1.5 pr-4 font-medium text-right">Acquisti</th>}
                 <th className="py-1.5 font-medium text-right">Spesa</th>
               </tr>
             </thead>
@@ -357,8 +422,9 @@ export function HistoryChart({ dati }: { dati: PuntoStorico[] }) {
               {dati.map((d) => (
                 <tr key={`t-${d.giorno}`} className="border-b border-bordo/60">
                   <td className="py-1.5 pr-4">{formatGiornoBreve(d.giorno)}</td>
-                  <td className="py-1.5 pr-4 text-right">{formatNumero(leadVal(d))}</td>
-                  {hasCrm && <td className="py-1.5 pr-4 text-right">{formatNumero(d.lead)}</td>}
+                  {mostraLead && <td className="py-1.5 pr-4 text-right">{formatNumero(leadVal(d))}</td>}
+                  {mostraLead && hasCrm && <td className="py-1.5 pr-4 text-right">{formatNumero(d.lead)}</td>}
+                  {mostraAcq && <td className="py-1.5 pr-4 text-right">{formatNumero(acqVal(d))}</td>}
                   <td className="py-1.5 text-right">{formatEuro(d.spesa)}</td>
                 </tr>
               ))}

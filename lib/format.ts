@@ -75,6 +75,7 @@ const CHECK_LABEL: Record<string, string> = {
   stanchezza: "Stanchezza creatività",
   pixel_capi: "Pixel / CAPI",
   erogazione: "Erogazione",
+  acquisti: "Acquisti",
   ghl_lead: "Lead CRM",
   ghl_contatti: "Contatti CRM",
   ghl_automazioni: "Automazioni CRM",

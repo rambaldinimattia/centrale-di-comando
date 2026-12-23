@@ -33,6 +33,8 @@ export function consiglioPer(check: string, esito: Esito): string {
       return critico
         ? "L'inserzione non sta erogando (spesa quasi nulla rispetto al budget): campagna in pausa, in revisione o budget esaurito. Controlla su Meta che sia attiva e approvata."
         : "Erogazione sotto l'atteso: l'inserzione spende meno del budget. Verifica stato, approvazione e limiti di budget/offerta su Meta.";
+    case "acquisti":
+      return "Spesa senza acquisti: controlla che il Pixel registri l'evento Purchase (prova un acquisto), che il checkout funzioni e che le campagne stiano erogando.";
     case "spesa_giorno":
       return "Spesa oltre il tetto giornaliero: controlla il budget delle campagne prima che sfori troppo.";
     case "cpl":

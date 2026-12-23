@@ -11,6 +11,7 @@ import type {
   Opportunita,
   PuntoStorico,
   RigaLog,
+  Risultato,
 } from "./types";
 
 // ─────────────────────────────────────────────────────────────
@@ -276,6 +277,39 @@ export function deriveDashboard(
     const oppRiga = righeUltima.find((r) => r.check === "ghl_opportunita");
     const opportunita = oppRiga ? parseOpportunita(oppRiga) : null;
 
+    // Acquisti dal Pixel (check `acquisti`, solo clienti e-commerce). La serie
+    // giornaliera in serie_crm ("giorno:acquisti:valore") completa lo storico:
+    // così il grafico ha gli acquisti anche dei giorni prima del primo check.
+    const acqRiga = righeUltima.find((r) => r.check === "acquisti");
+    const haAcquisti = acqRiga != null;
+    const acquistiIeri = acqRiga ? parseNum(acqRiga.valore) : null;
+    const valoreAcquistiIeri = acqRiga ? parseNum(acqRiga.baseline) : null;
+    const cpa =
+      spesaIeri != null && acquistiIeri != null && acquistiIeri > 0
+        ? spesaIeri / acquistiIeri
+        : null;
+    const serieAcq = parseSerieAcquisti(acqRiga?.serie_crm);
+    if (haAcquisti) {
+      for (const p of storico) {
+        const s = serieAcq.get(p.giorno);
+        if (s) {
+          p.acquisti = s.n;
+          if (s.valore != null) p.valoreAcquisti = s.valore;
+        } else if (p.acquisti == null) {
+          p.acquisti = 0;
+        }
+      }
+    }
+    // Cliente e-commerce: acquisti presenti e nessun lead (Meta né CRM) in 30gg
+    const leadTot = storico.reduce((s, p) => s + p.lead + (p.leadCrm ?? 0), 0);
+    const risultato: Risultato =
+      haAcquisti && leadTot === 0 && !leadCrm ? "acquisti" : "lead";
+    // Cliente e-commerce in salute: la riga di stato racconta gli acquisti,
+    // non un "Volume lead: 0" che per lui non significa nulla.
+    if (risultato === "acquisti" && esito === "OK") {
+      checkPeggiore = checks.find((c) => c.check === "acquisti") ?? checkPeggiore;
+    }
+
     // Appuntamenti (check ghl_appuntamenti, numeri in serie_crm)
     // Tutto a zero = calendario GHL non usato (molti clienti fissano gli
     // appuntamenti altrove): null, così il Funnel non segnala una falsa
@@ -299,6 +333,11 @@ export function deriveDashboard(
       spesaIeri,
       leadIeri,
       cpl,
+      acquistiIeri,
+      valoreAcquistiIeri,
+      cpa,
+      haAcquisti,
+      risultato,
       campagneProblemi,
       leadCrm,
       leadCrmEsito,
@@ -468,6 +507,20 @@ function parseSerieCrm(raw?: string): Map<string, number> {
   return m;
 }
 
+// Parsa la serie acquisti "YYYY-MM-DD:n:valore,…" (valore facoltativo)
+function parseSerieAcquisti(raw?: string): Map<string, { n: number; valore: number | null }> {
+  const m = new Map<string, { n: number; valore: number | null }>();
+  if (!raw) return m;
+  for (const part of String(raw).split(",")) {
+    const [g, n, v] = part.split(":");
+    const num = Number(n);
+    if (!g || !Number.isFinite(num)) continue;
+    const val = v != null && v.trim() !== "" ? Number(v) : NaN;
+    m.set(g.trim(), { n: num, valore: Number.isFinite(val) && val > 0 ? val : null });
+  }
+  return m;
+}
+
 // Giorno del DATO (non dell'esecuzione): il controllo delle 8:00 del giorno D
 // riporta i numeri del giorno D-1. Così l'asse del grafico usa i giorni reali
 // e si allinea con la serie CRM (che è già per data reale del contatto).
@@ -484,15 +537,30 @@ function giornoDato(ts: string): string {
 // Costruisce la serie giornaliera (per giorno: lead + spesa), fino a 30 giorni.
 // Il selettore di periodo nella UI ne prende poi la fetta 24h/7g/30g.
 function buildStorico(righe: RigaLog[]): PuntoStorico[] {
-  const perGiorno = new Map<string, { lead: number | null; spesa: number | null }>();
+  type Slot = { lead: number | null; spesa: number | null; acq: number | null; val: number | null };
+  const perGiorno = new Map<string, Slot>();
+  // I giorni li danno volume_lead e spesa_giorno; gli acquisti si agganciano
+  // ai giorni esistenti (la riga acquisti c'è solo per i clienti e-commerce).
+  const acquistiDelGiorno = new Map<string, { acq: number | null; val: number | null }>();
 
   for (const r of righe) {
-    if (r.check !== "volume_lead" && r.check !== "spesa_giorno") continue;
     const g = giornoDato(r.timestamp);
-    if (!perGiorno.has(g)) perGiorno.set(g, { lead: null, spesa: null });
+    if (r.check === "acquisti") {
+      acquistiDelGiorno.set(g, { acq: parseNum(r.valore), val: parseNum(r.baseline) });
+      continue;
+    }
+    if (r.check !== "volume_lead" && r.check !== "spesa_giorno") continue;
+    if (!perGiorno.has(g)) perGiorno.set(g, { lead: null, spesa: null, acq: null, val: null });
     const slot = perGiorno.get(g)!;
     if (r.check === "volume_lead") slot.lead = parseNum(r.valore);
     if (r.check === "spesa_giorno") slot.spesa = parseNum(r.valore);
+  }
+  for (const [g, a] of acquistiDelGiorno) {
+    const slot = perGiorno.get(g);
+    if (slot) {
+      slot.acq = a.acq;
+      slot.val = a.val;
+    }
   }
 
   const giorni = Array.from(perGiorno.keys()).sort(); // asc
@@ -500,6 +568,9 @@ function buildStorico(righe: RigaLog[]): PuntoStorico[] {
 
   return ultimi30.map((g) => {
     const s = perGiorno.get(g)!;
-    return { giorno: g, lead: s.lead ?? 0, spesa: s.spesa ?? 0 };
+    const p: PuntoStorico = { giorno: g, lead: s.lead ?? 0, spesa: s.spesa ?? 0 };
+    if (s.acq != null) p.acquisti = s.acq;
+    if (s.val != null && s.val > 0) p.valoreAcquisti = s.val;
+    return p;
   });
 }

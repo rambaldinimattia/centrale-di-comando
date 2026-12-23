@@ -10,6 +10,19 @@ const abbinato = (nodo, i) => {
   try { return $(nodo).itemMatching(i)?.json; } catch (e) { return undefined; }
 };
 
+// Acquisti dal Pixel (clienti e-commerce): Meta riporta lo stesso acquisto con
+// più action_type sovrapposti, quindi si prende il PRIMO presente in ordine di
+// priorità, senza sommarli. Il primo è quello che Gestione Inserzioni mostra
+// come risultato "Acquisti sul sito web".
+const TIPI_ACQ = ['offsite_conversion.fb_pixel_purchase', 'omni_purchase', 'purchase', 'onsite_web_purchase'];
+const primoTipo = (lista, tipi) => {
+  for (const t of tipi) {
+    const a = (lista || []).find(x => x.action_type === t);
+    if (a) return Number(a.value) || 0;
+  }
+  return 0;
+};
+
 for (let i = 0; i < items.length; i++) {
   const cfg = abbinato('assegna-token', i);
   if (!cfg) continue; // origine sconosciuta: meglio nessuna riga che una col nome sbagliato
@@ -24,11 +37,12 @@ for (let i = 0; i < items.length; i++) {
     return {
       ad: a.ad_name || 's.n.', camp: a.campaign_name || 's.n.',
       spend: Number(a.spend || 0), lead: l ? Number(l.value) : 0,
+      acq: primoTipo(a.actions, TIPI_ACQ),
       impr: Number(a.impressions || 0), ctr: Number(a.ctr || 0),
       freq: Number(a.frequency || 0), cpm: Number(a.cpm || 0),
     };
   });
-  const sprechi = perAd.filter(a => a.spend > 0 && a.lead === 0).sort((x, y) => y.spend - x.spend);
+  const sprechi = perAd.filter(a => a.spend > 0 && a.lead === 0 && a.acq === 0).sort((x, y) => y.spend - x.spend);
   const produttive = perAd.filter(a => a.lead > 0).sort((x, y) => y.lead - x.lead);
   const perCpl = perAd.filter(a => a.lead > 0).map(a => ({ ...a, cpl: a.spend / a.lead })).sort((x, y) => y.cpl - x.cpl);
   const nome = a => `«${a.camp}» / «${a.ad}»`;
@@ -38,9 +52,14 @@ for (let i = 0; i < items.length; i++) {
   // --- Dati lead/spesa per giorno ---
   const giorni = insights.map(g => {
     const a = (g.actions || []).find(x => x.action_type === 'onsite_web_lead' || x.action_type === 'lead');
-    return { date: g.date_start, lead: a ? Number(a.value) : 0, spend: Number(g.spend || 0) };
+    return {
+      date: g.date_start, lead: a ? Number(a.value) : 0, spend: Number(g.spend || 0),
+      acq: primoTipo(g.actions, TIPI_ACQ),
+      // Valore degli acquisti: c'è solo se volume-eventi chiede anche `action_values`
+      val: primoTipo(g.action_values, TIPI_ACQ),
+    };
   });
-  const ieri = giorni[giorni.length - 1] || { lead: 0, spend: 0 };
+  const ieri = giorni[giorni.length - 1] || { lead: 0, spend: 0, acq: 0, val: 0 };
   const prec = giorni.slice(0, -1);
 
   // --- Valutazione su FINESTRA di 7 giorni ---
@@ -52,6 +71,8 @@ for (let i = 0; i < items.length; i++) {
   const leadWin = recentDays.reduce((s, g) => s + g.lead, 0);
   const spesaWin = recentDays.reduce((s, g) => s + g.spend, 0);
   const atteso = rate * nGiorni;
+  const acqWin = recentDays.reduce((s, g) => s + g.acq, 0);
+  const acqTot = giorni.reduce((s, g) => s + g.acq, 0);
 
   // CHECK 1: volume lead
   let e1 = 'OK';
@@ -71,10 +92,37 @@ for (let i = 0; i < items.length; i++) {
   righe.push({ check: 'volume_lead', valore: ieri.lead, baseline: rate.toFixed(1), esito: e1, dettaglio: det1 });
 
   // CHECK 2: spesa senza lead sulla finestra
-  if (spesaWin > 5 && leadWin === 0 && atteso >= 2) {
+  // (non per chi vende: se arrivano acquisti la spesa sta producendo)
+  if (spesaWin > 5 && leadWin === 0 && acqWin === 0 && atteso >= 2) {
     let det2 = `${nGiorni} giorni, ${spesaWin.toFixed(0)}€ spesi e ZERO lead (di solito ~${atteso.toFixed(1)}): verificare tracking e delivery`;
     if (sprechi[0]) det2 += ` · principale: ${nome(sprechi[0])} (${sprechi[0].spend.toFixed(0)}€)`;
     righe.push({ check: 'zero_lead_spesa', valore: 0, baseline: spesaWin.toFixed(0) + '€', esito: 'CRITICO', dettaglio: det2 });
+  }
+
+  // CHECK 2b: acquisti (clienti e-commerce). Scrive una riga solo se nel periodo
+  // degli insights c'è almeno un acquisto: i clienti a lead non ne hanno.
+  // serie_crm porta la serie giornaliera "giorno:acquisti:valore", così il
+  // grafico della Centrale ha lo storico completo fin dal primo giro.
+  if (acqTot > 0) {
+    const rateAcq = baseDays.length ? baseDays.reduce((s, g) => s + g.acq, 0) / baseDays.length : 0;
+    const attesoAcq = rateAcq * nGiorni;
+    const valWin = recentDays.reduce((s, g) => s + g.val, 0);
+    const cpa = acqWin > 0 ? spesaWin / acqWin : null;
+    const roas = valWin > 0 && spesaWin > 0 ? valWin / spesaWin : null;
+    let eA = 'OK';
+    let detA = `Acquisti ieri: ${ieri.acq} · ultimi ${nGiorni}gg: ${acqWin}`;
+    if (valWin > 0) detA += ` (${valWin.toFixed(0)}€)`;
+    if (cpa != null) detA += ` · costo per acquisto ${cpa.toFixed(2)}€`;
+    if (roas != null) detA += ` · ROAS ${roas.toFixed(2)}`;
+    if (spesaWin > 5 && acqWin === 0 && attesoAcq >= 2) {
+      eA = 'CRITICO';
+      detA = `${nGiorni} giorni, ${spesaWin.toFixed(0)}€ spesi e ZERO acquisti (di solito ~${attesoAcq.toFixed(1)}): verificare Pixel (evento Purchase), checkout e delivery`;
+    }
+    righe.push({
+      check: 'acquisti', valore: ieri.acq, baseline: ieri.val > 0 ? ieri.val.toFixed(2) : '',
+      esito: eA, dettaglio: detA,
+      serie_crm: giorni.map(g => `${g.date}:${g.acq}:${Math.round(g.val * 100) / 100}`).join(','),
+    });
   }
 
   // CHECK 3: spesa vs tetto
