@@ -277,8 +277,15 @@ export function deriveDashboard(
     const opportunita = oppRiga ? parseOpportunita(oppRiga) : null;
 
     // Appuntamenti (check ghl_appuntamenti, numeri in serie_crm)
+    // Tutto a zero = calendario GHL non usato (molti clienti fissano gli
+    // appuntamenti altrove): null, così il Funnel non segnala una falsa
+    // rottura "Lead → Appuntamenti" e il riquadro non compare.
     const appRiga = righeUltima.find((r) => r.check === "ghl_appuntamenti");
-    const appuntamenti = appRiga ? parseAppuntamenti(appRiga) : null;
+    const appParsed = appRiga ? parseAppuntamenti(appRiga) : null;
+    const appuntamenti =
+      appParsed && (appParsed.prossimi > 0 || appParsed.prenotati7 > 0 || appParsed.noshow7 > 0)
+        ? appParsed
+        : null;
 
     clienti.push({
       cliente: nome,

@@ -154,6 +154,22 @@ describe("deriveDashboard · volume_lead informativo con CRM", () => {
   });
 });
 
+describe("deriveDashboard · appuntamenti GHL", () => {
+  const app = (serie: string) => [
+    riga({ cliente: "ACME", agente: "sentinella-ghl", check: "ghl_appuntamenti", serie_crm: serie, timestamp: OGGI }),
+  ];
+
+  it("tutto a zero = calendario non usato → null (niente falsa rottura nel Funnel)", () => {
+    const d = deriveDashboard([cfg("ACME")], app("prossimi:0,prenotati7:0,noshow7:0"));
+    expect(d.clienti[0].appuntamenti).toBeNull();
+  });
+
+  it("con attività li tiene", () => {
+    const d = deriveDashboard([cfg("ACME")], app("prossimi:3,prenotati7:2,noshow7:0"));
+    expect(d.clienti[0].appuntamenti).toEqual({ prossimi: 3, prenotati7: 2, noshow7: 0 });
+  });
+});
+
 describe("deriveDashboard · CPL 24h", () => {
   it("calcola il CPL come spesa ieri / lead ieri", () => {
     const config = [cfg("ACME")];
