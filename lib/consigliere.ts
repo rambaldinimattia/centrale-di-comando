@@ -21,7 +21,7 @@ export function consiglioPer(check: string, esito: Esito): string {
       return "Lead Meta in calo: verifica che le campagne siano attive e i form funzionanti. Per i clienti col CRM guarda i lead reali (Meta sottostima).";
     case "ghl_lead":
       return critico
-        ? "Nessun lead reale nel CRM: controlla che le inserzioni stiano girando e che form e automazioni GHL siano attivi (vedi il triage «Dove guardare»)."
+        ? "Nessun lead reale nel CRM: controlla che le inserzioni stiano girando e che form e automazioni GHL siano attivi. Se Meta registra lead ma il CRM no, il problema è il collegamento modulo → GHL."
         : "Lead reali in calo: incrocia con la spesa (triage) per capire se il problema è lato GHL o lato inserzione.";
     case "zero_lead_spesa":
       return "Stai spendendo senza generare lead: probabile problema di tracciamento o form. Verifica pixel/CAPI e che il form raccolga i contatti.";

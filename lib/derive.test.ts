@@ -170,6 +170,23 @@ describe("deriveDashboard · appuntamenti GHL", () => {
   });
 });
 
+describe("deriveDashboard · storico lead CRM", () => {
+  it("unisce le serie di più giri: i giorni vecchi restano, i più recenti vincono", () => {
+    const log = [
+      riga({ check: "volume_lead", valore: "1", timestamp: "2026-09-02 08:00:00" }),
+      riga({ check: "volume_lead", valore: "2", timestamp: "2026-09-03 08:00:00" }),
+      riga({ check: "volume_lead", valore: "3", timestamp: OGGI }),
+      riga({ agente: "sentinella-ghl", check: "ghl_lead", valore: "5", timestamp: "2026-09-02 08:10:00", serie_crm: "2026-09-01:4,2026-09-02:1" }),
+      riga({ agente: "sentinella-ghl", check: "ghl_lead", valore: "6", timestamp: OGGI_810, serie_crm: "2026-09-02:2,2026-09-04:3" }),
+    ];
+    const s = deriveDashboard([cfg("ACME")], log).clienti[0].storico;
+    const crm = Object.fromEntries(s.map((p) => [p.giorno, p.leadCrm]));
+    expect(crm["2026-09-01"]).toBe(4); // solo nel giro vecchio
+    expect(crm["2026-09-02"]).toBe(2); // il giro più recente vince
+    expect(crm["2026-09-04"]).toBe(3);
+  });
+});
+
 describe("deriveDashboard · integrazione Meta → CRM", () => {
   const log = (meta7: number, crm7: string, tsCrm = OGGI_810) => [
     riga({ check: "volume_lead", valore: "0", dettaglio: `Lead ultimi 7gg: ${meta7} vs ~20 attesi (-10%)`, timestamp: OGGI }),

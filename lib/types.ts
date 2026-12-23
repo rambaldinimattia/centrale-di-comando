@@ -83,6 +83,7 @@ export interface CheckDerivato {
   alert_inviato: boolean;
   azione_consigliata?: string;
   timestamp: string;
+  fresco?: boolean; // true = scritto nell'ultimo giro della Sentinella
 }
 
 export interface PuntoStorico {

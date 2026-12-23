@@ -6,11 +6,11 @@ import type { ClienteDerivato, PuntoStorico } from "@/lib/types";
 import { useRef } from "react";
 
 // ─────────────────────────────────────────────────────────────
-// Funnel end-to-end (ultimi 7 giorni): Spesa → Lead → Appuntamenti.
+// Funnel end-to-end sul periodo scelto: Spesa → Lead → Appuntamenti.
 // Mostra i tassi di conversione fra gli stadi ed evidenzia DOVE si rompe
 // la catena, con la causa probabile. È la vista diagnostica: invece di
 // leggere 10 semafori, vedi subito in quale punto il cliente perde valore.
-// Finestra fissa a 7 giorni perché è quella dei dati CRM (lead/appuntamenti).
+// Segue il selettore di periodo; gli appuntamenti esistono solo sui 7 giorni.
 // ─────────────────────────────────────────────────────────────
 
 const BORDEAUX = "#5C1A28";
@@ -33,7 +33,17 @@ interface Rottura {
   gravita: "WARNING" | "CRITICO";
 }
 
-export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
+export function Funnel({
+  cliente,
+  finestra,
+  giorni,
+  nomePeriodo,
+}: {
+  cliente: ClienteDerivato;
+  finestra: PuntoStorico[]; // giorni del periodo scelto (1, 7 o 30)
+  giorni: number;
+  nomePeriodo: string; // "ieri", "ultimi 7 giorni", "ultimi 30 giorni"
+}) {
   // Nodi e frecce entrano in sequenza, a ogni cambio di cliente
   const radice = useRef<HTMLDivElement>(null);
   useGSAP(
@@ -47,17 +57,26 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
       });
       return () => mm.revert();
     },
-    { scope: radice, dependencies: [cliente.cliente], revertOnUpdate: true }
+    { scope: radice, dependencies: [cliente.cliente, giorni], revertOnUpdate: true }
   );
 
-  const storico7 = (cliente.storico ?? []).slice(-7);
-  const spesa7 = somma(storico7, "spesa");
-  if (cliente.risultato === "acquisti") return <FunnelVendite radice={radice} storico7={storico7} spesa7={spesa7} />;
-  const metaLead7 = somma(storico7, "lead");
-  const crmLead7 = cliente.leadCrm; // già su 7 giorni
+  const suff = giorni === 1 ? "ieri" : `${giorni}g`;
+  const spesa7 = somma(finestra, "spesa");
+  if (cliente.risultato === "acquisti")
+    return <FunnelVendite radice={radice} storico7={finestra} spesa7={spesa7} suff={suff} nomePeriodo={nomePeriodo} />;
+  const metaLead7 = somma(finestra, "lead");
+  // Lead CRM del periodo: dalla serie giornaliera; se manca, il totale 7 giorni
+  const conCrm = finestra.filter((p) => p.leadCrm != null);
+  const crmLead7 =
+    conCrm.length > 0
+      ? conCrm.reduce((s, p) => s + (p.leadCrm ?? 0), 0)
+      : giorni === 7
+        ? cliente.leadCrm
+        : null;
   const usaCrm = crmLead7 != null;
   const lead7 = usaCrm ? crmLead7! : metaLead7;
-  const appunt7 = cliente.appuntamenti?.prenotati7 ?? null;
+  // Gli appuntamenti la Sentinella li conta solo sugli ultimi 7 giorni
+  const appunt7 = giorni === 7 ? cliente.appuntamenti?.prenotati7 ?? null : null;
 
   // Serve almeno spesa o lead per avere senso
   if (spesa7 <= 0 && lead7 <= 0) return null;
@@ -67,7 +86,14 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
 
   // Dove si rompe la catena? (dalla più grave)
   let rottura: Rottura | null = null;
-  if (spesa7 > 0 && lead7 === 0) {
+  if (spesa7 > 0 && lead7 === 0 && giorni === 1) {
+    // Un giorno solo senza lead può essere normale: segnale, non allarme
+    rottura = {
+      dove: "spesa-lead",
+      gravita: "WARNING",
+      causa: "Ieri spesa senza lead: se si ripete, passa a 7 giorni per capire se è un problema vero.",
+    };
+  } else if (spesa7 > 0 && lead7 === 0) {
     rottura = {
       dove: "spesa-lead",
       gravita: "CRITICO",
@@ -96,7 +122,7 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
     usaCrm && crmLead7! > 0 && metaLead7 > crmLead7! * SOGLIA_TRACCIAMENTO;
 
   const nodi: NodoProps[] = [
-    { label: "Spesa 7g", valore: formatEuro(spesa7), tenue: true },
+    { label: `Spesa ${suff}`, valore: formatEuro(spesa7), tenue: true },
     {
       label: usaCrm ? "Lead reali · CRM" : "Lead · Meta",
       valore: formatNumero(lead7),
@@ -105,6 +131,10 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
   ];
   if (appunt7 != null) {
     nodi.push({ label: "Appuntamenti 7g", valore: formatNumero(appunt7) });
+  }
+  const crmParziale = usaCrm && conCrm.length > 0 && conCrm.length < finestra.length;
+  if (crmParziale) {
+    nodi[1].sub = `Meta: ${formatNumero(metaLead7)} · CRM su ${conCrm.length} giorni`;
   }
 
   // Metriche sulle frecce (fra i nodi)
@@ -124,7 +154,7 @@ export function Funnel({ cliente }: { cliente: ClienteDerivato }) {
   return (
     <div ref={radice} className="px-6 py-5 border-t border-bordo">
       <div className="flex items-baseline justify-between gap-3 flex-wrap mb-4">
-        <p className="etichetta text-taupe">Funnel · ultimi 7 giorni</p>
+        <p className="etichetta text-taupe">Funnel · {nomePeriodo}</p>
         {!rottura && (
           <span className="etichetta text-[0.6rem]" style={{ color: OK }}>
             Catena in salute
@@ -173,18 +203,23 @@ function FunnelVendite({
   radice,
   storico7,
   spesa7,
+  suff,
+  nomePeriodo,
 }: {
   radice: React.RefObject<HTMLDivElement>;
   storico7: PuntoStorico[];
   spesa7: number;
+  suff: string;
+  nomePeriodo: string;
 }) {
   const acq7 = somma(storico7, "acquisti");
   const valore7 = somma(storico7, "valoreAcquisti");
   if (spesa7 <= 0 && acq7 <= 0) return null;
   const cpa = acq7 > 0 ? spesa7 / acq7 : null;
   const roas = valore7 > 0 && spesa7 > 0 ? valore7 / spesa7 : null;
+  // Su un giorno solo zero acquisti è normale: si giudica da 7 giorni in su
   const rottura: Rottura | null =
-    spesa7 > 0 && acq7 === 0
+    suff !== "ieri" && spesa7 > 0 && acq7 === 0
       ? {
           dove: "spesa-acquisti",
           gravita: "CRITICO",
@@ -196,7 +231,7 @@ function FunnelVendite({
   return (
     <div ref={radice} className="px-6 py-5 border-t border-bordo">
       <div className="flex items-baseline justify-between gap-3 flex-wrap mb-4">
-        <p className="etichetta text-taupe">Funnel · ultimi 7 giorni</p>
+        <p className="etichetta text-taupe">Funnel · {nomePeriodo}</p>
         {!rottura && (
           <span className="etichetta text-[0.6rem]" style={{ color: OK }}>
             Catena in salute
@@ -204,7 +239,7 @@ function FunnelVendite({
         )}
       </div>
       <div className="flex flex-col sm:flex-row sm:items-stretch gap-2">
-        <Nodo label="Spesa 7g" valore={formatEuro(spesa7)} tenue />
+        <Nodo label={`Spesa ${suff}`} valore={formatEuro(spesa7)} tenue />
         <Freccia
           etichetta={cpa != null ? `Costo/acq. ${formatEuro(cpa)}` : "—"}
           evidenzia={rottura ? rottura.gravita : null}

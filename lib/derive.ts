@@ -187,6 +187,8 @@ export function deriveDashboard(
       checks.push(integrazione);
       if (integrazione.esito !== "OK") sintetici.push({ cliente: nome, check: integrazione });
     }
+    // Segna i check dell'ultimo giro: gli altri sono dati vecchi, da non colorare
+    for (const c of checks) c.fresco = isFresh(c);
 
     const esitoEff = (c: { check: string; esito: Esito }): Esito =>
       hasCrmLead && c.check === "volume_lead" ? "OK" : c.esito;
@@ -284,7 +286,15 @@ export function deriveDashboard(
     const leadCrmEsito = ghlRiga ? (isFresh(ghlRiga) ? ghlRiga.esito : "OK") : null;
 
     // Serie giornaliera dei lead CRM → agganciata ai punti dello storico per data
-    const serieCrm = parseSerieCrm(ghlRiga?.serie_crm);
+    // Ogni riga ghl_lead copre i 7 giorni prima del suo giro: unendo tutte le
+    // righe del log si ricostruiscono fino a 30 giorni (le più recenti vincono).
+    const serieCrm = new Map<string, number>();
+    const righeGhl = righe
+      .filter((r) => r.check === "ghl_lead" && r.serie_crm)
+      .sort((a, b) => tsValue(a.timestamp) - tsValue(b.timestamp));
+    for (const r of righeGhl) {
+      for (const [g, n] of parseSerieCrm(r.serie_crm)) serieCrm.set(g, n);
+    }
     if (serieCrm.size > 0) {
       for (const p of storico) {
         const n = serieCrm.get(p.giorno);
