@@ -254,6 +254,10 @@ for (let i = 0; i < items.length; i++) {
     }
   } catch (err) {}
 
+  // Visite registrate dal Pixel negli ultimi 3 giorni (usate anche dal CHECK 11)
+  let visitePixel = 0;
+  const quando = (ore) => ore < 1 ? 'meno di un\'ora fa' : ore === 1 ? '1 ora fa' : ore < 48 ? `${ore} ore fa` : `${Math.floor(ore / 24)} giorni fa`;
+
   // CHECK 10: tracciamento (Pixel) — i click verso il sito diventano visite
   // registrate dal Pixel? Click in uscita ma zero "visualizzazioni pagina di
   // destinazione" = pixel tolto dalla pagina o sito che non carica. In più, se
@@ -270,6 +274,7 @@ for (let i = 0; i < items.length; i++) {
     const r0 = (ins.data || [])[0] || {};
     const uscita = primoTipo(r0.outbound_clicks, ['outbound_click']);
     const visite = primoTipo(r0.actions, ['landing_page_view', 'omni_landing_page_view']);
+    visitePixel = visite;
     let pixel = null; // il pixel dell'account che ha ricevuto eventi più di recente
     try {
       const px = await this.helpers.httpRequest({
@@ -290,13 +295,13 @@ for (let i = 0; i < items.length; i++) {
       let det10 = uscita > 0
         ? `Ultimi 3 giorni: ${uscita} click verso il sito, ${visite} visite registrate dal Pixel (${Math.round((quota || 0) * 100)}%)`
         : 'Nessun click verso il sito negli ultimi 3 giorni';
-      if (pixel) det10 += ` · Pixel «${pixel.nome}»: ultimo evento ${oreMuto < 1 ? 'meno di un\'ora fa' : oreMuto === 1 ? '1 ora fa' : `${oreMuto} ore fa`}`;
+      if (pixel) det10 += ` · Pixel «${pixel.nome}»: ultimo evento ${quando(oreMuto)}`;
       if (uscita >= 30 && visite === 0) {
         e10 = 'CRITICO';
         det10 = `${uscita} click verso il sito negli ultimi 3 giorni ma NESSUNA visita registrata dal Pixel: pixel tolto dalla pagina o sito che non carica`;
       } else if (pixel && oreMuto >= 48 && uscita >= 10) {
         e10 = 'CRITICO';
-        det10 = `Il Pixel «${pixel.nome}» non riceve eventi da ${oreMuto} ore mentre le inserzioni mandano traffico al sito (${uscita} click in 3 giorni): tracciamento interrotto`;
+        det10 = `Il Pixel «${pixel.nome}» non riceve eventi da ${oreMuto < 48 ? `${oreMuto} ore` : `${Math.floor(oreMuto / 24)} giorni`} mentre le inserzioni mandano traffico al sito (${uscita} click in 3 giorni): tracciamento interrotto`;
       } else if (uscita >= 50 && quota < 0.3) {
         e10 = 'WARNING';
         det10 = `Solo il ${Math.round(quota * 100)}% dei click arriva alla pagina (${visite} visite su ${uscita} click in 3 giorni): sito lento o Pixel che si carica tardi`;
@@ -360,6 +365,7 @@ for (let i = 0; i < items.length; i++) {
           lenta = Math.max(lenta, sec);
           const st = Number(res.statusCode);
           if (st >= 500 || st === 404 || st === 410) { esitoP = 'CRITICO'; nota = `errore ${st}`; }
+          else if (st >= 400 && visitePixel >= 10) { esitoP = 'OK'; nota = ''; } // blocca i controlli automatici, ma il Pixel registra visite vere
           else if (st >= 400) { esitoP = 'WARNING'; nota = `risponde ${st} (forse blocca i controlli automatici: aprila a mano)`; }
           else if (sec > 8) { esitoP = 'WARNING'; nota = `lenta: ${sec.toFixed(1)} secondi`; }
         } catch (err) {
