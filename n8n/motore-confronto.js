@@ -3,14 +3,22 @@
 const out = [];
 const items = $input.all();
 
+// Dati dei nodi precedenti abbinati PER DISCENDENZA (pairedItem), non per
+// posizione: se un cliente va in errore in volume-eventi e sparisce dal flusso,
+// gli altri restano abbinati ai propri dati invece di scalare sul cliente dopo.
+const abbinato = (nodo, i) => {
+  try { return $(nodo).itemMatching(i)?.json; } catch (e) { return undefined; }
+};
+
 for (let i = 0; i < items.length; i++) {
-  const cfg = $('assegna-token').all()[i].json;
-  const insights = $('volume-eventi').all()[i]?.json.data || [];
-  const tok = $('check-token').all()[i]?.json.data || {};
+  const cfg = abbinato('assegna-token', i);
+  if (!cfg) continue; // origine sconosciuta: meglio nessuna riga che una col nome sbagliato
+  const insights = abbinato('volume-eventi', i)?.data || [];
+  const tok = abbinato('check-token', i)?.data || {};
   const campagne = items[i].json.data || [];
 
   // Insights per INSERZIONE (ultimi 7 giorni)
-  const adRaw = $('insights-ad').all()[i]?.json.data || [];
+  const adRaw = abbinato('insights-ad', i)?.data || [];
   const perAd = adRaw.map(a => {
     const l = (a.actions || []).find(x => x.action_type === 'onsite_web_lead' || x.action_type === 'lead');
     return {
